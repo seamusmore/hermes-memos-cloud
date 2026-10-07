@@ -111,6 +111,22 @@ memory:
 grep "MemOS" ~/.hermes/logs/agent.log | tail -20
 ```
 
+### Plugin fails to load after a Hermes upgrade
+
+Symptom: `Memory provider 'memos-cloud' loaded but no provider instance found` in `errors.log`.
+
+Root cause: Hermes upgrades that bump the managed Python runtime (e.g. 3.11 → 3.14) rebuild the venv without third-party packages like PyYAML. The plugin's `plugin.yaml` declares `python_dependencies: pyyaml>=6.0,<7`, so PM reinstalls it when the plugin is (re)enabled.
+
+Fix:
+
+```bash
+hermes plugins enable memos-cloud
+# or, for the memory-provider path:
+hermes memory setup memos-cloud
+```
+
+Then restart the gateway. PM installs PyYAML into the active environment; the gateway must be restarted afterward because it was started against the old venv.
+
 ## Key Files
 
 - Plugin: `~/.hermes/plugins/memos-cloud/__init__.py`

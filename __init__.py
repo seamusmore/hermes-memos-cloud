@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional
 import requests
 import yaml
 
+from agent.memory_provider import MemoryProvider
+
 logger = logging.getLogger(__name__)
 
 MEMOS_BASE_URL = "https://memos.memtensor.cn/api/openmem/v1"
@@ -27,7 +29,7 @@ MEMOS_BASE_URL = "https://memos.memtensor.cn/api/openmem/v1"
 _prefetch_cache_lock = threading.Lock()
 
 
-class MemOSMemoryProvider:
+class MemOSMemoryProvider(MemoryProvider):
     """Hermes MemoryProvider that talks to MemOS Cloud."""
 
     def __init__(self):
@@ -35,6 +37,15 @@ class MemOSMemoryProvider:
         # This is separate from the class-level _prefetch_cache for cross-instance persistence
         self._last_prefetch_query: str = ""
         self._last_prefetch_result_cached: str = ""
+
+        # Background threads + locks initialized HERE (not in initialize()), so shutdown()
+        # and the on_* hooks never hit AttributeError when initialize() early-returns
+        # (no user_id supplied, e.g. background tasks).
+        self._sync_thread: Optional[threading.Thread] = None
+        self._prefetch_thread: Optional[threading.Thread] = None
+        self._last_prefetch_result: str = ""
+        self._prefetch_lock = threading.Lock()
+        self._memos_agent_id: Optional[str] = None
 
     # ── Required properties / methods ──
 
@@ -109,10 +120,7 @@ class MemOSMemoryProvider:
             logger.info("MemOS agent_id=disabled")
 
         # Background thread for sync_turn (non-blocking contract)
-        self._sync_thread: Optional[threading.Thread] = None
-        self._prefetch_thread: Optional[threading.Thread] = None
-        self._last_prefetch_result: str = ""
-        self._prefetch_lock = threading.Lock()
+        # (thread/lock attributes are initialized in __init__)
 
         # Per-profile prefetch cache file (isolated per HERMES_HOME)
         self._prefetch_cache_file = os.path.join(
@@ -308,7 +316,9 @@ class MemOSMemoryProvider:
         self._prefetch_thread.start()
 
     def sync_turn(
-        self, user_content: str, assistant_content: str, *, session_id: str = ""
+        self, user_content: str, assistant_content: str, *,
+        session_id: str = "", messages: Optional[List[Dict[str, Any]]] = None,
+        turn_author: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Persist completed turn to MemOS Cloud. Non-blocking."""
         # Skip for non-primary contexts (subagents, cron flushes, etc.)

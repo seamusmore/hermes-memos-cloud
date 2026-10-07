@@ -10,6 +10,11 @@ MemOS Cloud memory provider plugin for [Hermes Agent](https://github.com/NousRes
 - **Cross-platform sharing**: Same user's memories shared across platforms (Feishu, WeChat, etc.) via `user_id_map`
 - **Optional agent isolation**: Configure `agent_id` to isolate memories per agent/profile
 
+## Requirements
+
+- Python dependencies are declared in `plugin.yaml` (`python_dependencies: pyyaml>=6.0,<7`) and installed automatically by Hermes PM during `hermes plugins install` / `enable`.
+- If you see `Memory provider 'memos-cloud' loaded but no provider instance found` after a Hermes upgrade, the managed Python venv was rebuilt without PyYAML — re-run `hermes plugins enable memos-cloud` (or `hermes memory setup memos-cloud`) so PM reinstalls the declared dependency, then restart the gateway.
+
 ## Installation
 
 ### Recommended (via Hermes CLI)
