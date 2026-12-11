@@ -94,6 +94,9 @@ class MemOSMemoryProvider(MemoryProvider):
             # If mapping failed (hashed user_id), try to recover the original from sessions.json
             if mapped == self._user_id and not self._user_id.startswith("ou_") and not self._user_id.startswith("o9cq"):
                 recovered = self._recover_user_id_from_sessions()
+                if recovered and recovered == self._user_id:
+                    # sessions.json 里存的也是这个值，恢复是空操作——当初那个哈希的来源不在镜像里
+                    logger.info("MemOS: sessions.json 里的 user_id 也是 %s，无可恢复的原始 ID", recovered)
                 if recovered:
                     recovered_mapped = self._user_id_map.get(recovered, recovered)
                     if recovered_mapped != recovered:
@@ -645,8 +648,20 @@ class MemOSMemoryProvider(MemoryProvider):
                 return None
             with open(sessions_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if not isinstance(data, dict):
+                # 文件顶被写成 list/其它类型时 .values() 也会炸，这里直接放弃并说清楚
+                logger.warning("sessions.json 顶层不是 dict（%s），跳过 user_id 恢复", type(data).__name__)
+                return None
             for entry in data.values():
-                origin = entry.get("origin", {})
+                # sessions.json 是网关路由索引的遗留镜像，混有非会话条目
+                # （如 "_README": "<一句话说明>" 这种纯字符串）。
+                # 直接 entry.get() 会抛 AttributeError 并中断整个循环，
+                # 导致恢复路径对任何条目都失效 —— 所以先做类型判断。
+                if not isinstance(entry, dict):
+                    continue
+                origin = entry.get("origin")
+                if not isinstance(origin, dict):
+                    continue
                 if origin.get("user_id") and entry.get("session_id") == self._session_id:
                     return origin["user_id"]
         except Exception as e:
