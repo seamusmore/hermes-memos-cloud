@@ -89,25 +89,12 @@ class MemOSMemoryProvider(MemoryProvider):
         # - agent_id is optional; only sent if explicitly configured
         identity = self._display_name or self._agent_identity
         if self._user_id:
-            # Apply user_id mapping if configured (for cross-platform memory sharing)
-            mapped = self._user_id_map.get(self._user_id, self._user_id)
-            # If mapping failed (hashed user_id), try to recover the original from sessions.json
-            if mapped == self._user_id and not self._user_id.startswith("ou_") and not self._user_id.startswith("o9cq"):
-                recovered = self._recover_user_id_from_sessions()
-                if recovered and recovered == self._user_id:
-                    # sessions.json 里存的也是这个值，恢复是空操作——当初那个哈希的来源不在镜像里
-                    logger.info("MemOS: sessions.json 里的 user_id 也是 %s，无可恢复的原始 ID", recovered)
-                if recovered:
-                    recovered_mapped = self._user_id_map.get(recovered, recovered)
-                    if recovered_mapped != recovered:
-                        logger.info(
-                            "MemOS recovered original user_id=%s from sessions.json (mapped to %s), "
-                            "replacing hashed user_id=%s",
-                            recovered, recovered_mapped, self._user_id,
-                        )
-                        mapped = recovered_mapped
-                        self._user_id = recovered
-            self._memos_user_id = mapped
+            # 身份映射只来自 user_id_map（人工维护的唯一入口）。这里不再做任何"猜测/恢复"：
+            # 运行时传下来的 user_id 就是存储里那份，猜不到原始 ID，只会制造噪音和错误关联。
+            # 未映射的 user_id 按原值记录，需要归属就在 memos-cloud.json 里补一条。
+            self._memos_user_id = self._user_id_map.get(self._user_id, self._user_id)
+            if self._user_id not in self._user_id_map:
+                logger.debug("MemOS: user_id %s 未在 user_id_map 中，按原值记录", self._user_id)
         else:
             # No user_id provided — skip initialization for non-user contexts
             # (e.g., background tasks like session compression, title generation)
@@ -633,40 +620,6 @@ class MemOSMemoryProvider(MemoryProvider):
             return file_map
         
         return {}
-
-    def _recover_user_id_from_sessions(self) -> Optional[str]:
-        """Recover the original user_id from sessions.json when kwargs provides a hashed value.
-
-        Reads sessions.json, finds the entry matching our session_id,
-        and returns the original user_id (open_id for Feishu).
-
-        Returns the original user_id if found, None otherwise.
-        """
-        sessions_path = os.path.join(self._hermes_home, "sessions", "sessions.json")
-        try:
-            if not os.path.exists(sessions_path):
-                return None
-            with open(sessions_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
-                # 文件顶被写成 list/其它类型时 .values() 也会炸，这里直接放弃并说清楚
-                logger.warning("sessions.json 顶层不是 dict（%s），跳过 user_id 恢复", type(data).__name__)
-                return None
-            for entry in data.values():
-                # sessions.json 是网关路由索引的遗留镜像，混有非会话条目
-                # （如 "_README": "<一句话说明>" 这种纯字符串）。
-                # 直接 entry.get() 会抛 AttributeError 并中断整个循环，
-                # 导致恢复路径对任何条目都失效 —— 所以先做类型判断。
-                if not isinstance(entry, dict):
-                    continue
-                origin = entry.get("origin")
-                if not isinstance(origin, dict):
-                    continue
-                if origin.get("user_id") and entry.get("session_id") == self._session_id:
-                    return origin["user_id"]
-        except Exception as e:
-            logger.warning("Failed to recover user_id from sessions.json: %s", e)
-        return None
 
 
 def register(ctx) -> None:
